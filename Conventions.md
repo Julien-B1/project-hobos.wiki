@@ -15,6 +15,82 @@ implementation; change both together.
 - World-to-grid conversions always use `Math.floor` (never truncation), so
   negative coordinates work: world x = -0.25 lies in cell -1.
 
+## Voxels
+
+A voxel is one `uint16` (`src/core/voxel.ts`):
+
+```
+ 15            8 7       4 3       0
++---------------+---------+---------+
+|   material    |  shape  | orient. |
++---------------+---------+---------+
+```
+
+- **material** (8 bits): id from `src/core/materials.ts`; `0` = air. Ids are
+  never renumbered. Colours are a render concern.
+- **shape** (4 bits) and **orientation** (4 bits): see _Shapes and
+  orientations_ below.
+- Any voxel with material 0 is air, whatever its other bits.
+
+## Shapes and orientations
+
+Defined in `src/core/shapes.ts`.
+
+- Orientations are compass directions: **North = -Z, East = +X, South = +Z,
+  West = -X**.
+- Faces: `PX, NX, PY, NY, PZ, NZ`; the opposite face is `face ^ 1`.
+- Every shape so far is a **height-field column**: solid from the voxel
+  bottom up to a top surface given by 4 corner heights
+  `[c00, c10, c11, c01]` (voxel units, 0..1; `c00` = north-west corner).
+
+| Shape   | Id  | Top corners                                  | Faces                                                                 |
+| ------- | --- | -------------------------------------------- | --------------------------------------------------------------------- |
+| `FULL`  | 0   | all 1                                        | 6 full faces.                                                         |
+| `SLOPE` | 1   | 1 on the high side (orientation), 0 opposite | Full bottom and high side, no low side, triangular sides, sloped top. |
+
+A slope rises by one voxel (0.5 world unit) across one cell.
+
+**Face profiles** (`NONE`, `PARTIAL`, `FULL`) are derived from the corners.
+Culling rule: a face is hidden only when the neighbour's touching face is
+`FULL`.
+
+**Surface**: the top of a non-air voxel whose voxel above is air
+(`src/core/surface.ts`). A column can hold several surfaces (bridge over a
+path).
+
+## Picking: from a ray hit to a surface
+
+`core/surface.resolveHit(map, point, normal)`:
+
+1. The hit point is pushed 0.001 world unit into the mesh (against the
+   normal) and floored to voxel coordinates (`y / 0.5`). Works for sloped
+   faces too.
+2. The targeted surface is in the same column as the touched voxel:
+   - **top face** (normal mostly up, flat or sloped): the touched voxel;
+   - **side face**: climb while the voxel above is solid, so a wall or cliff
+     face targets the top of its stack;
+   - **bottom face** (a ceiling seen from below, e.g. in a tunnel): the
+     nearest surface below.
+
+The HUD shows the touched voxel and the surface as a column `(x, z)` plus
+the surface voxel `y` and its level `y + 1`.
+
+## Chunks and the map
+
+- Chunks are **16 x 16 x 16 voxels**, stored as a dense `Uint16Array(4096)`
+  indexed `x + z * 16 + y * 256`.
+- Chunk coordinate = `v >> 4`, local coordinate = `v & 15`. Both are exact
+  floor division / positive modulo for negative integers too.
+- Chunk key: the string `"cx,cy,cz"`.
+- `VoxelMap` is **sparse**: only chunks with at least one non-air voxel
+  exist; reading elsewhere returns air; a chunk emptied by writes is deleted.
+- **Dirty tracking**: a write that changes a voxel marks its chunk, plus the
+  face-adjacent chunk on each axis where the voxel is on the border
+  (local 0 or 15). Up to 4 chunks for a corner voxel. Diagonal chunks are not
+  marked because face culling only looks at the 6 face neighbours.
+  `drainDirty()` returns and clears the set; a dirty key may name a chunk
+  that no longer exists (remove its mesh).
+
 ## Camera
 
 - Yaw 0: the camera is on the +Z side of its target and looks towards -Z.
