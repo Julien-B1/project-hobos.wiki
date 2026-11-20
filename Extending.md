@@ -9,7 +9,9 @@ keep tests and docs in the same commit.
    existing ids.
 2. `src/render/materialPalette.ts`: give it an sRGB colour in `PALETTE`
    (TypeScript fails until you do).
-3. Use it in a generator if needed.
+3. Decide whether it is terrain (faceted) or blocky: add it to the
+   `TERRAIN` set in `src/core/materials.ts` if it is ground.
+4. Use it in a generator if needed.
 
 ## Add a height-field shape (half slab, corner slope, ...)
 
@@ -35,13 +37,53 @@ when present. Keep `profileFromCorners` for height-field shapes.
 1. Implement `ChunkMesher` (`src/render/meshing/mesher.ts`): input map +
    chunk, output `MeshData` typed arrays. No Three.js import, so it stays
    unit-testable.
-2. Pass it to `ChunkRenderer` in `src/render/engine.ts`.
-3. Reuse `culledMesher.test.ts` cases: visible area must not change.
+2. Pass it to `ChunkRenderer` in `src/render/engine.ts` (see how
+   `HybridMesher` combines the faceted terrain mesher and the blocky mesher with
+   `mergeMeshData`).
+3. Check watertightness with `openStretches()` (`render/meshing/watertight.ts`,
+   tolerant to T-junctions), as `terrainMesher.test.ts` does on a full map,
+   or `unmatchedEdges()` for displaced meshes (crags, structures), whose
+   T-junction pieces are collinear only up to rounding. Closed shells
+   matter: the cut section's stencil count needs them.
+4. If the mesher reads further than 2 voxels beyond its chunk, raise
+   `DIRTY_MARGIN` in `src/core/voxelMap.ts`.
+
+## Add a structure kind (a bridge, a building...)
+
+See [[Structures]] (section "Adding a kind"): a core kind (`defineKind`:
+parameter guard, bounds, stamp, optional `surfaceAt`) registered in
+`defaultStructureKinds()`, and a render mesher (`defineMesher`, closed
+primitives from `render/geometry/primitives.ts`) registered in
+`defaultStructureMeshers()`. Test the stamp (walkable, inside the bounds)
+and the mesh (closed with `unmatchedEdges`, deterministic). The registries
+are the only lists to edit: the engine, the chunk meshers and the
+generators do not change.
 
 ## Add a test map
 
 1. Write a deterministic generator in `src/core/generators/` returning a
-   `VoxelMap`, with tests.
+   `VoxelMap` (and a `StructureSet` if it places structures), with tests.
 2. Register it in `src/core/generators/catalog.ts` (`TEST_MAP_IDS` and
-   `createTestMap`: footprint and camera home).
-3. Open it with `?map=<id>`.
+   `createTestMap`: footprint, camera home, structures). The map picker
+   lists it automatically.
+3. Open it with `?map=<id>`; frame a view with `&cam=x,z,distance,yaw`
+   and capture it with `make screenshots VIEWS=...`.
+
+## Add a character model
+
+1. Export a skinned glTF binary (Y up, facing +Z, feet at the origin,
+   clips in place: no root motion).
+2. Put it in `assets-src/models/name.glb` and run `make models`: on the
+   host, `tooling/compress_glb.py --flat 12 --texture-only` turns the
+   painted texture into 12 flat colours for the cel shading, as WebP
+   (needs Python 3, numpy, ffmpeg); in the container, `gltfpack -cc -vpf
+-vtf` compresses geometry and animations (meshopt; positions and UVs
+   stay floats: the outline offset and the shade tint read them raw). The
+   result lands in `src/assets/models/name.glb`; the engine's loader has
+   the meshopt decoder.
+3. Import it with `?url` and pass the idle and walk clip names to
+   `Engine.spawnCharacter` (see `GameCanvas.vue`). If the model is not
+   about 1 unit tall, or its walk is faster or slower, adjust
+   `MODEL_HEIGHT` and `CLIP_STRIDE_SPEED` in `render/actors/character.ts`
+   (the stride speed is how fast a planted foot slides back in the walk
+   clip, in model units per second).

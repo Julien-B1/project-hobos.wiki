@@ -31,6 +31,7 @@ make up        # dev server, open http://localhost:5173
 | `make typecheck`                | `vue-tsc --build` (app and tooling tsconfigs).          |
 | `make check`                    | Lint, format check, typecheck, tests. Before commits.   |
 | `make build` / `make preview`   | Production build into `dist/` / serve it.               |
+| `make screenshots`              | Headless Chromium captures into `screenshots/`.         |
 | `make sh`                       | Bash inside the container.                              |
 | `make wiki-publish`             | Mirror `docs/wiki/` to the GitHub wiki (host-side git). |
 
@@ -57,6 +58,54 @@ make up        # dev server, open http://localhost:5173
   expected.
 - **WebGPU.** The renderer runs in your browser, not in the container.
   `http://localhost` is a secure context, which WebGPU requires.
+
+## Screenshots
+
+`make screenshots` (`scripts/screenshots.mjs`) starts its own Vite server in
+the container, opens the app in headless Chromium (Playwright, installed in
+the image) and saves one PNG per view into `screenshots/` (git-ignored).
+Without a GPU, the page runs on the WebGL 2 backend rendered in software
+(SwiftShader): slow, and close to but not exactly a real GPU's image.
+Default views: the bridges map and each of its crossings. Custom views:
+`make screenshots VIEWS=screenshots/views.json`, a JSON array of
+`{ "name", "query" }` where the query is the page's URL query, e.g.
+`map=river&seed=7&cam=16,16,30,35` (`cam=x,z,distance,yaw` frames the
+camera). Playwright is pinned in `package.json` and in the Dockerfile
+(`PLAYWRIGHT_VERSION`); keep them equal, then `make image`.
+
+## Desktop demo
+
+`make release` packages the production build as desktop executables with
+[Neutralino](https://neutralino.js.org/) (`@neutralinojs/neu` 11.8.0, dev
+dependency; runtime 6.10.0, `neutralino.config.json`): a small native
+window around the system web view, the game files embedded in the
+executable. Output in `release/hobos/` (git-ignored): `hobos-win_x64.exe`
+(about 4 MB), Linux and macOS binaries, a Linux AppImage
+(`hobos-x86_64.AppImage`, about 2.3 MB) and a zip of them all. The
+runtimes are downloaded once into `bin/` (git-ignored). The build skips
+the precompressed `.br` / `.gz` files (`PRECOMPRESS=off`): the window
+serves files locally.
+
+The demo runs fully offline: code, styles and models are embedded, maps
+are generated, and the build loads nothing from the network (no CDN, no
+remote font). The only external requirement is the system web view.
+
+On Windows the web view is WebView2 (Edge, Chromium): WebGPU works,
+WebView2 ships with Windows 11 and up-to-date Windows 10. On Linux the
+binary needs WebKitGTK (`libwebkit2gtk-4.1`), whose WebGPU support is
+limited: the WebGL 2 fallback is used. The AppImage
+(`scripts/appimage.mjs`) wraps that same binary with a desktop entry and
+an icon (`tooling/appimage/hobos.png`) for desktop integration; it does
+not bundle WebKitGTK (about 100 MB), so the system one is still needed.
+appimagetool 1.9.1 and the type2 runtime are downloaded into
+`bin/appimage/`, pinned by SHA-256, and run extracted
+(`APPIMAGE_EXTRACT_AND_RUN`: no FUSE in containers); the dev image
+provides the `file` command they need. macOS builds are unsigned
+(right click, Open, the first time).
+
+Publishing a demo: `make release`, tag the commit (`vX.Y.Z-demo.N`), push
+`dev` with the tag, then `gh release create <tag> --prerelease` with the
+executables.
 
 ## Troubleshooting
 
